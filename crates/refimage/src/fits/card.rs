@@ -4,16 +4,13 @@
 //! lays every one of them out (fixed-format values, `HIERARCH` for long keywords,
 //! `CONTINUE` for long strings) when the header is serialised.
 
-use fitsio_pure::header::{Card, hierarch_cards};
+use fitsio_pure::header::{Card, hierarch_cards, longstrn_cards, needs_longstrn};
 use fitsio_pure::value::Value;
 
 use super::{FitsError, FitsResult};
 
 /// Text that fits on one commentary card after its 8-byte keyword.
 const COMMENTARY_TEXT: usize = 72;
-
-/// The longest string value, quotes doubled, that one fixed-keyword card holds.
-const ONE_CARD_STRING: usize = 68;
 
 /// Structural keywords a caller must not shadow with metadata.
 const RESERVED: &[&str] = &[
@@ -72,39 +69,23 @@ impl Cards {
 
     /// `key = value`: a fixed-format card when `key` is a standard keyword, the
     /// `HIERARCH` convention otherwise. A string continued over `CONTINUE` cards is
-    /// preceded, once per header, by the `LONGSTRN` card announcing the convention.
+    /// preceded, once per header, by the cards announcing the convention.
     fn push(&mut self, key: &str, value: Value, comment: Option<&str>) -> FitsResult<()> {
-        if let Ok(mut card) = Card::new(key, value.clone()) {
-            if matches!(&value, Value::String(s) if escaped_len(s) > ONE_CARD_STRING) {
-                self.announce_longstrn();
+        let cards = match Card::new(key, value.clone()) {
+            Ok(mut card) => {
+                card.comment = comment.map(str::to_string);
+                vec![card]
             }
-            card.comment = comment.map(str::to_string);
-            self.cards.push(card);
-            return Ok(());
-        }
-        let cards = hierarch_cards(key, &value, comment)
-            .map_err(|_| FitsError::KeywordTooLong(key.to_string()))?;
-        if cards.len() > 1 {
-            self.announce_longstrn();
+            Err(_) => hierarch_cards(key, &value, comment)
+                .map_err(|_| FitsError::KeywordTooLong(key.to_string()))?,
+        };
+        if !self.longstrn && needs_longstrn(&cards) {
+            self.longstrn = true;
+            self.cards.extend(longstrn_cards());
         }
         self.cards.extend(cards);
         Ok(())
     }
-
-    fn announce_longstrn(&mut self) {
-        if !self.longstrn {
-            self.longstrn = true;
-            self.cards.push(
-                Card::new("LONGSTRN", Value::String("OGIP 1.0".to_string()))
-                    .expect("LONGSTRN is a standard keyword"),
-            );
-        }
-    }
-}
-
-/// The length of `s` as written in a FITS string, where `'` is doubled.
-fn escaped_len(s: &str) -> usize {
-    s.len() + s.bytes().filter(|&b| b == b'\'').count()
 }
 
 /// True if `key` (upper-cased) shadows a structural keyword.

@@ -80,9 +80,9 @@ use crate::{EXPOSURE_KEY, FRAMEID_KEY, GenericLineItem, GenericValue, Metadata};
 use card::Cards;
 use config::Method;
 use fitsio_pure::compress::write_compressed_image;
-use fitsio_pure::header::{Card, serialize_header};
+use fitsio_pure::header::serialize_header;
 use fitsio_pure::image_writer::ImageWriter;
-use fitsio_pure::primary::build_primary_header;
+use fitsio_pure::primary::build_primary_header_extend;
 use hdu::{ImageView, Planar, bayer_pattern, colorspace_str};
 
 pub use config::{
@@ -325,15 +325,8 @@ impl FitsWrite for crate::GenericImage<'_> {
 
 /// An empty primary HDU (`NAXIS = 0`), block-padded.
 fn primary_empty() -> FitsResult<Vec<u8>> {
-    let mut cards = build_primary_header(8, &[]).map_err(fp_error)?;
-    cards.push(extend_card());
+    let cards = build_primary_header_extend(8, &[]).map_err(fp_error)?;
     serialize_header(&cards).map_err(fp_error)
-}
-
-/// `EXTEND = T`: extensions may follow the primary HDU.
-fn extend_card() -> Card {
-    Card::new("EXTEND", fitsio_pure::value::Value::Logical(true))
-        .expect("EXTEND is a standard keyword")
 }
 
 /// A plain (uncompressed) image HDU, streamed to `sink` by `fitsio_pure`'s
@@ -345,21 +338,19 @@ fn write_uncompressed<W: Write>(
     sink: &mut W,
     primary: bool,
 ) -> FitsResult<()> {
-    let mut extra = Vec::new();
-    if primary {
-        extra.push(extend_card());
-    }
     let mut h = Cards::new();
     if let Some(bz) = view.bzero() {
         h.integer("BZERO", bz, Some("offset for unsigned integers"))?;
         h.integer("BSCALE", 1, None)?;
     }
     write_image_cards(&mut h, view, meta)?;
-    extra.extend(h.into_vec());
+    let extra = h.into_vec();
 
     let (bitpix, axes) = (view.bitpix(), view.axes());
     let mut writer = if primary {
-        ImageWriter::primary(sink, bitpix, &axes, &extra)
+        let mut cards = build_primary_header_extend(bitpix, &axes).map_err(fp_error)?;
+        cards.extend(extra);
+        ImageWriter::new(sink, &cards)
     } else {
         ImageWriter::image_extension(sink, bitpix, &axes, &extra)
     }

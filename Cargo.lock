@@ -260,9 +260,9 @@ dependencies = [
 
 [[package]]
 name = "fitsio-pure"
-version = "0.30.0"
+version = "0.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "23dc1b867cab363e86fa7f06e4e680950733ea99f2834e5ee5f0fc23662cd22d"
+checksum = "4b245a21f1143c2b1e40f2a229c85ff2a2c9bbc678c314e46fd4a94f9a679da8"
 dependencies = [
  "bytemuck",
  "libm",

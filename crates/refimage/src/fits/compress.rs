@@ -12,11 +12,11 @@
 //! pick any rectangular grid within a plane.
 //!
 //! `f32` + `Rice` / `Hcompress` is quantized with one step for the whole image:
-//! cfitsio's noise estimate of the image ([`estimate_noise`]) divided by
+//! cfitsio's noise estimate of the image ([`noise_stats`]) divided by
 //! [`Quantize::level`](super::Quantize::level). `ZSCALE` is then the same in every
 //! tile and `ZZERO` is per-tile.
 
-use fitsio_pure::compress::{self as fp, TileCompression, estimate_noise};
+use fitsio_pure::compress::{self as fp, TileCompression, noise_stats};
 
 use super::config::{DitherSeed, Method, Quantize, Tiling};
 use super::hdu::ImageView;
@@ -107,21 +107,15 @@ fn tile_dims(view: &ImageView<'_>, tiling: &Tiling, hcompress: bool) -> FitsResu
 
 /// One quantization step for the whole `f32` image, and its dither seed.
 fn global_quantize(view: &ImageView<'_>, pixels: &[f32], q: &Quantize) -> fp::Quantize {
-    let noise = estimate_noise(pixels, view.w, view.h * view.ch).best();
+    let stats = noise_stats(pixels, view.w, view.h * view.ch);
+    let noise = stats.estimate.best();
     let step = if noise > 0.0 {
         noise / q.level
-    } else {
+    } else if stats.max > stats.min {
         // No measurable noise: spread the range over the whole integer axis.
-        let (min, max) = pixels
-            .iter()
-            .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &v| {
-                (lo.min(v), hi.max(v))
-            });
-        if max > min {
-            (max as f64 - min as f64) / (2.0 * i32::MAX as f64 - N_RESERVED - 1.0)
-        } else {
-            1.0
-        }
+        (stats.max - stats.min) / (2.0 * i32::MAX as f64 - N_RESERVED - 1.0)
+    } else {
+        1.0
     };
     let seed = match q.seed {
         DitherSeed::Auto => fp::DitherSeed::Checksum,

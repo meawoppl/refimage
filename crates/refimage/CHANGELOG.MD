@@ -44,7 +44,7 @@
 - Fixed: `BoundaryMode` parsed scikit-image's `"symmetric"` as `Mirror`; it is
   `Reflect` (scikit-image maps `symmetric` to scipy's `reflect`).
 - FITS output is now written entirely by
-  [`fitsio-pure`](https://crates.io/crates/fitsio-pure) 0.30, a pure-Rust (no_std,
+  [`fitsio-pure`](https://crates.io/crates/fitsio-pure) 0.30.1, a pure-Rust (no_std,
   wasm32) FITS library whose encoders are checked against cfitsio in its CI: header
   cards (`HIERARCH`, `CONTINUE`), block padding, the uncompressed image stream, and
   every tile codec (`GZIP_1`, `RICE_1`, `HCOMPRESS_1`) with its quantization and
@@ -52,10 +52,11 @@
   and its card writer are removed, and so is the `miniz_oxide` dependency. The
   public API and every builder setting are unchanged; headers are laid out as
   cfitsio lays them out (comment column, `TFORM1 = '1PB(n)'`, long-string comment
-  on a closing `CONTINUE` card); this crate's own cards keep their keywords, values
-  and comments.
+  on a closing `CONTINUE` card, `LONGSTRN` followed by cfitsio's four `COMMENT`
+  cards explaining the convention); this crate's own cards keep their keywords,
+  values and comments.
 - `f32` quantization (`Rice`, `Hcompress`) still uses one step for the whole image,
-  now from cfitsio's own noise estimator (`fitsio_pure::compress::estimate_noise`,
+  now from cfitsio's own noise estimator (`fitsio_pure::compress::noise_stats`,
   the smallest non-zero of its 2nd/3rd/5th-order estimates) divided by
   `Quantize::level`; it was a 3rd-order-only estimate, so steps are typically a few
   percent finer. `Hcompress::scale(n)` is recorded as `ZVAL1 = -n`, the absolute
