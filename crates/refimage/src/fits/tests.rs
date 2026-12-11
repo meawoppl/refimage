@@ -273,7 +273,7 @@ fn tile_dims_makes_a_rectangular_grid() {
 
 #[test]
 fn quantize_level_is_honoured_for_floats() {
-    // Needs real noise: `global_delta` only scales by the level when it finds any.
+    // Needs real noise: the step only scales with the level when the image has any.
     let mut rng = 0x9e37_79b9u32;
     let data: Vec<f32> = (0..32 * 32)
         .map(|i| {
@@ -340,4 +340,65 @@ fn bincode_roundtrip_still_works() {
     let ser = bincode::serialize(&g).unwrap();
     let de: GenericImageOwned = bincode::deserialize(&ser).unwrap();
     assert_eq!(g.metadata(), de.metadata());
+}
+
+/// The pixels of the tile-compressed `f32` image in HDU 1, decoded by `fitsio_pure`.
+fn decode_f32(bytes: &[u8]) -> Vec<f32> {
+    let fits = fitsio_pure::hdu::parse_fits(bytes).unwrap();
+    match fitsio_pure::tiled::read_tiled_image(bytes, &fits.hdus[1]).unwrap() {
+        fitsio_pure::image::ImageData::F32(v) => v,
+        other => panic!("expected f32 pixels, got {other:?}"),
+    }
+}
+
+#[test]
+fn quantized_floats_keep_nan_pixels() {
+    let data: Vec<f32> = (0..24 * 20)
+        .map(|i| {
+            if i % 37 == 5 {
+                f32::NAN
+            } else {
+                (i as f32 * 0.7).sin() * 30.0 + (i % 7) as f32
+            }
+        })
+        .collect();
+    let img = DynamicImageOwned::from(
+        ImageOwned::from_owned(data.clone(), 24, 20, ColorSpace::Gray).unwrap(),
+    );
+    let g = GenericImageOwned::new(ts(), Duration::ZERO, img);
+    for comp in [
+        FitsCompression::from(Rice::new()),
+        Rice::new().tile_dims([8, 8]).into(),
+        Hcompress::new().into(),
+    ] {
+        let got = decode_f32(&g.fits_bytes(&comp).unwrap());
+        for (g, w) in got.iter().zip(&data) {
+            assert_eq!(g.is_nan(), w.is_nan(), "{comp:?}");
+            if !w.is_nan() {
+                assert!((g - w).abs() < 2.0, "{comp:?}: {g} vs {w}");
+            }
+        }
+    }
+}
+
+#[test]
+fn noiseless_float_range_survives_hcompress() {
+    // Constant rows give a zero noise estimate; the step then spreads the whole range
+    // over the integer axis, which needs a mid-range zero point to fit in 32 bits.
+    let data: Vec<f32> = (0..32 * 32)
+        .map(|i| if i < 512 { 0.0 } else { 1000.0 })
+        .collect();
+    let img = DynamicImageOwned::from(
+        ImageOwned::from_owned(data.clone(), 32, 32, ColorSpace::Gray).unwrap(),
+    );
+    let g = GenericImageOwned::new(ts(), Duration::ZERO, img);
+    for comp in [FitsCompression::from(Hcompress::new()), Rice::new().into()] {
+        let got = decode_f32(&g.fits_bytes(&comp).unwrap());
+        let err = got
+            .iter()
+            .zip(&data)
+            .map(|(g, w)| (g - w).abs())
+            .fold(0.0f32, f32::max);
+        assert!(err < 1e-3, "{comp:?}: max error {err}");
+    }
 }

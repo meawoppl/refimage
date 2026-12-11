@@ -43,15 +43,30 @@
   `_MustUse` (`[[nodiscard]]` / `warn_unused_result` / `_Check_return_`).
 - Fixed: `BoundaryMode` parsed scikit-image's `"symmetric"` as `Mirror`; it is
   `Reflect` (scikit-image maps `symmetric` to scipy's `reflect`).
-- `GZIP_1` and `RICE_1` tiles are now encoded by
-  [`fitsio-pure`](https://crates.io/crates/fitsio-pure)'s `compress` module, a
-  pure-Rust (no_std, wasm32) port of cfitsio's encoders that is checked against
-  cfitsio in its CI. The crate's own `rice.rs` and `gzip.rs` are removed, and so is
-  the `miniz_oxide` dependency. `HCOMPRESS_1`, the tile grid and the global `f32`
-  quantization step are still computed here, so every builder setting behaves as
-  before. Output is the same size and decodes to the same values in astropy,
-  quantized `f32` included. Lossless `GZIP_1` floats now carry
-  `ZQUANTIZ = 'NONE'`, as cfitsio writes them.
+- FITS output is now written entirely by
+  [`fitsio-pure`](https://crates.io/crates/fitsio-pure) 0.30, a pure-Rust (no_std,
+  wasm32) FITS library whose encoders are checked against cfitsio in its CI: header
+  cards (`HIERARCH`, `CONTINUE`), block padding, the uncompressed image stream, and
+  every tile codec (`GZIP_1`, `RICE_1`, `HCOMPRESS_1`) with its quantization and
+  dithering. The crate's own `rice.rs`, `gzip.rs`, `hcompress.rs` and `quantize.rs`
+  and its card writer are removed, and so is the `miniz_oxide` dependency. The
+  public API and every builder setting are unchanged; headers are laid out as
+  cfitsio lays them out (comment column, `TFORM1 = '1PB(n)'`, long-string comment
+  on a closing `CONTINUE` card); this crate's own cards keep their keywords, values
+  and comments.
+- `f32` quantization (`Rice`, `Hcompress`) still uses one step for the whole image,
+  now from cfitsio's own noise estimator (`fitsio_pure::compress::estimate_noise`,
+  the smallest non-zero of its 2nd/3rd/5th-order estimates) divided by
+  `Quantize::level`; it was a 3rd-order-only estimate, so steps are typically a few
+  percent finer. `Hcompress::scale(n)` is recorded as `ZVAL1 = -n`, the absolute
+  divisor in cfitsio's convention (same compressed bytes). Lossless `GZIP_1` floats
+  carry `ZQUANTIZ = 'NONE'`, as cfitsio writes them.
+- Fixed: quantizing an `f32` image that contains NaN (`Rice`, `Hcompress`) panicked;
+  NaN pixels are now stored as nulls (`ZBLANK`) and read back as NaN (except under
+  a lossy `Hcompress::scale`, which smooths nulls away, as it does in fpack).
+- Fixed: an `f32` `Hcompress` tile with no measurable noise but a large range (e.g.
+  two flat regions) decoded with one region set to zero; its zero point now keeps
+  the range within 32 bits.
 - `FitsError::Compression` reports a `fitsio-pure` encoding failure.
 
 ### 1.0.0-pre6 (2026-09-03)
